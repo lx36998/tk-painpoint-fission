@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
 Deterministic validator for tk-painpoint-fission outputs.
-Verifies mother pain point lock, boundary line, 5-column table header,
-5-dimension coverage, acquisition/trust/conversion funnel counts,
-banned medical/absolute words, and near-duplicate hook warnings.
+Supports evidence-tiered dynamic counts (8-35+), enforces stop-on-exhaustion
+discipline, verifies 6 explicit shooting perspectives in Column 5,
+5-dimension coverage, elastic acquisition/trust/conversion funnel balance,
+zero-fabrication markers, and near-duplicate hook detection.
 """
 
 import argparse
@@ -23,13 +24,34 @@ REQUIRED_HEADER = (
 
 FIVE_DIMENSIONS = ("人群阶段", "真实场景", "常见误区", "方法策略", "案例复盘")
 VALID_STAGES = {"获客", "建信", "转化"}
+SIX_PERSPECTIVES = (
+    "不露脸POV",
+    "真人口播反转",
+    "双物对比实测",
+    "评论翻牌答疑",
+    "场景沉浸跟拍",
+    "微距拆解实测",
+)
+
+TIER_RANGES = {
+    "small": (8, 10),
+    "medium": (12, 15),
+    "rich": (15, 20),
+    "product-bank": (25, 35),
+    "auto": (8, 60),
+}
 
 
 def normalize_hook(text: str) -> str:
     return re.sub(r"[\W_]+", "", text.lower())
 
 
-def validate_fission_text(text: str, expect_count: int = 10) -> dict:
+def validate_fission_text(
+    text: str,
+    tier: str = "auto",
+    expect_count: int = 0,
+    require_perspectives: bool = True,
+) -> dict:
     """Validate structured pain-point fission markdown table."""
     errors = []
     warnings = []
@@ -38,6 +60,7 @@ def validate_fission_text(text: str, expect_count: int = 10) -> dict:
     if not cleaned:
         return {
             "ok": False,
+            "tier": tier,
             "errors": ["输入内容为空"],
             "warnings": [],
         }
@@ -65,11 +88,21 @@ def validate_fission_text(text: str, expect_count: int = 10) -> dict:
         if "编号与维度" not in ln and not re.match(r"^\|\s*-{2,}", ln)
     ]
 
-    if expect_count > 0 and len(data_rows) != expect_count:
-        errors.append(f"期望 {expect_count} 条裂变切角行，实际解析到 {len(data_rows)} 条")
+    row_count = len(data_rows)
+    if expect_count > 0:
+        if row_count != expect_count:
+            errors.append(f"期望 {expect_count} 条裂变切角行，实际解析到 {row_count} 条")
+    elif tier in TIER_RANGES:
+        lo, hi = TIER_RANGES[tier]
+        if not (lo <= row_count <= hi):
+            errors.append(
+                f"档位 '{tier}' 建议产出 {lo}–{hi} 条真实切角（含停机线），实际为 {row_count} 条"
+            )
 
     dim_counts = {d: 0 for d in FIVE_DIMENSIONS}
     stage_counts = {s: 0 for s in VALID_STAGES}
+    perspective_counts = {p: 0 for p in SIX_PERSPECTIVES}
+    missing_perspective_rows = []
     seen_hooks = {}
 
     for idx, row in enumerate(data_rows, 1):
@@ -94,6 +127,16 @@ def validate_fission_text(text: str, expect_count: int = 10) -> dict:
         if not col_hook or not col_friction or not col_shoot:
             errors.append(f"第 {idx} 行存在空白单元格")
 
+        # Check explicit shooting perspective tag in column 5
+        matched_persp = next(
+            (p for p in SIX_PERSPECTIVES if f"【拍摄视角：{p}】" in col_shoot or f"【拍摄视角:{p}】" in col_shoot),
+            None,
+        )
+        if matched_persp:
+            perspective_counts[matched_persp] += 1
+        else:
+            missing_perspective_rows.append(idx)
+
         norm = normalize_hook(col_hook)
         if norm and norm in seen_hooks:
             errors.append(f"第 {idx} 行与第 {seen_hooks[norm]} 行切入角度完全重复")
@@ -104,29 +147,52 @@ def validate_fission_text(text: str, expect_count: int = 10) -> dict:
     if missing_dims:
         errors.append(f"缺少覆盖维度: {', '.join(missing_dims)}")
 
-    if expect_count == 10 and (
-        stage_counts["获客"] != 4
-        or stage_counts["建信"] != 3
-        or stage_counts["转化"] != 3
-    ):
+    if require_perspectives and missing_perspective_rows:
         errors.append(
-            f"10写法漏斗配比须为 4获客 / 3建信 / 3转化，当前为 "
-            f"{stage_counts['获客']}获客 / {stage_counts['建信']}建信 / {stage_counts['转化']}转化"
+            f"第 {', '.join(map(str, missing_perspective_rows))} 行第5列缺少标准视角前缀 `【拍摄视角：<6大视角之一>】`"
+        )
+    used_perspectives = [p for p, c in perspective_counts.items() if c > 0]
+    if require_perspectives and row_count >= 8 and len(used_perspectives) < 3:
+        warnings.append(
+            f"当前仅覆盖 {len(used_perspectives)} 种拍摄视角（{', '.join(used_perspectives)}），建议至少混搭 3 种以上避免成片单调"
         )
 
-    # Check if case review rows lacking source material properly mark placeholder
+    # Funnel balance check
+    if row_count == 10 and expect_count in (0, 10):
+        if (
+            stage_counts["获客"] != 4
+            or stage_counts["建信"] != 3
+            or stage_counts["转化"] != 3
+        ):
+            errors.append(
+                f"10写法基准漏斗配比须为 4获客 / 3建信 / 3转化，当前为 "
+                f"{stage_counts['获客']}获客 / {stage_counts['建信']}建信 / {stage_counts['转化']}转化"
+            )
+    elif row_count > 0:
+        for st_name in VALID_STAGES:
+            if stage_counts[st_name] == 0:
+                errors.append(f"漏斗阶段缺少 '{st_name}' 覆盖（须覆盖获客/建信/转化三阶段）")
+        acq_ratio = stage_counts["获客"] / row_count
+        if not (0.28 <= acq_ratio <= 0.58):
+            warnings.append(
+                f"获客占比 {acq_ratio:.0%} 偏离建议区间（约 35%–50%），可检查前3秒拉新分配"
+            )
+
+    # Zero-fabrication audit on case review rows
     case_rows = [ln for ln in data_rows if "案例复盘" in ln]
     if case_rows and not any("【待补" in r or "@" in r for r in case_rows):
         warnings.append("案例复盘行既未引用 @真实账号 证据也未标注【待补实拍素材】，请核实零编造红线")
 
     return {
         "ok": len(errors) == 0,
+        "tier": tier,
         "errors": errors,
         "warnings": warnings,
         "stats": {
-            "row_count": len(data_rows),
+            "row_count": row_count,
             "dimensions": dim_counts,
             "stages": stage_counts,
+            "perspectives": {p: c for p, c in perspective_counts.items() if c > 0},
         },
     }
 
@@ -134,7 +200,23 @@ def validate_fission_text(text: str, expect_count: int = 10) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Validate tk-painpoint-fission output.")
     parser.add_argument("--input", "-i", default="-", help="Markdown file path or '-' for stdin")
-    parser.add_argument("--expect-count", type=int, default=10, help="Expected number of table rows (0 to skip exact count)")
+    parser.add_argument(
+        "--tier",
+        choices=["auto", "small", "medium", "rich", "product-bank", "custom"],
+        default="auto",
+        help="Evidence tier: small(8-10), medium(12-15), rich(15-20), product-bank(25-35), auto(8-60)",
+    )
+    parser.add_argument(
+        "--expect-count",
+        type=int,
+        default=0,
+        help="Exact expected row count (0 uses tier range bounds)",
+    )
+    parser.add_argument(
+        "--no-require-perspectives",
+        action="store_true",
+        help="Allow legacy outputs without 【拍摄视角：...】 prefixes",
+    )
     args = parser.parse_args()
 
     if args.input == "-":
@@ -142,7 +224,12 @@ def main() -> None:
     else:
         raw = Path(args.input).read_text(encoding="utf-8")
 
-    result = validate_fission_text(raw, expect_count=args.expect_count)
+    result = validate_fission_text(
+        raw,
+        tier=args.tier,
+        expect_count=args.expect_count,
+        require_perspectives=not args.no_require_perspectives,
+    )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     sys.exit(0 if result["ok"] else 1)
 
