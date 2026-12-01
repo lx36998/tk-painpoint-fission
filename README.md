@@ -48,7 +48,7 @@ tk-painpoint-fission/
 ## 快速安装 / Installation
 
 ```bash
-git clone https://github.com/<your-username>/tk-painpoint-fission.git
+git clone https://github.com/lx36998/tk-painpoint-fission.git
 cp -r tk-painpoint-fission/tk-painpoint-fission ~/.agents/skills/
 ```
 
